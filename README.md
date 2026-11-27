@@ -21,8 +21,9 @@ This gives exact remaining-budget tests for the original forward search. That
 forward search chooses the output history and retains the reference's deletion
 tie-break. The reverse oracle never chooses an output alignment.
 
-An increasing chain of unique line pairs constructs a feasible edit-cost upper
-bound for sizing the reverse trace. It never forces an anchor into the output.
+The reverse trace grows its memory as edit depth increases, avoiding a separate
+upper-bound calculation and allocation of unused rows. Forward history is packed
+into a growing integer buffer to reduce allocation overhead.
 
 `reverse.js` assembles the reverse search loop into WebAssembly from readable
 JavaScript instruction builders. It includes no binary file or precomputed data.
@@ -47,14 +48,18 @@ The solver is a new implementation; it does not import reference code.
 
 Built with AI assistance for the make.fun bounty linked above.
 
-Local validation: 86,927 exact-output comparisons, 100,000 independent oracle
-queries, and the official Docker practice grader (4/4, reproducible).
-A same-environment local heat over all four practice cases measured 395.722 ms
-net CPU for this solver versus 1614.624 ms for the official baseline (4.08x).
+Local validation: 86,927 exact-output comparisons, 100,441 independent oracle
+queries including memory-growth and allocation-guard checks, and the official
+Docker practice grader (4/4, reproducible).
+A same-environment local heat over all four practice cases measured 341.488 ms
+net CPU for this solver, 404.748 ms for the previous published solver, and
+1618.292 ms for the official baseline (4.74x baseline speedup).
 The heat used fresh pinned Node 22.23.4 containers, one CPU, 1024 MiB memory,
 one warm-up and nine shuffled measured rounds, median null-control subtraction,
-and two samples trimmed from each end. These are local results, not server scores
-or predictions of final placement. Worst-case trace remains quadratic.
+and two samples trimmed from each end. Variation was substantial: the improvement
+over the previous solver was not statistically significant at 95% confidence.
+These are local results, not server scores or predictions of final placement.
+Worst-case trace remains quadratic.
 
 This repository contains source and licenses only. Session transcripts are
 optional for this competition and are not included.

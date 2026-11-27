@@ -1,51 +1,6 @@
 import {reverseFrontier} from './reverse.js';
 
-function lines(text) {
-  const out = [];
-  let start = 0;
-  for (;;) {
-    const end = text.indexOf('\n', start);
-    if (end < 0) break;
-    out.push(text.slice(start, end + 1));
-    start = end + 1;
-  }
-  if (start < text.length) out.push(text.slice(start));
-  return out;
-}
-
-function searchLimit(a, b, countsA, countsB, positionsB) {
-  const tailPositions = [], tailOld = [];
-  const previous = new Int32Array(a.length);
-  for (let x = 0; x < a.length; x++) {
-    const id = a[x];
-    if (countsA[id] !== 1 || countsB[id] !== 1) continue;
-    const y = positionsB[id];
-    let lo = 0, hi = tailPositions.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >>> 1;
-      if (tailPositions[mid] < y) lo = mid + 1;
-      else hi = mid;
-    }
-    previous[x] = lo ? tailOld[lo - 1] : -1;
-    tailPositions[lo] = y;
-    tailOld[lo] = x;
-  }
-  const anchors = [];
-  if (tailOld.length) for (let x = tailOld[tailOld.length - 1]; x >= 0; x = previous[x]) anchors.push(x);
-  anchors.reverse();
-  anchors.push(a.length);
-  let x = 0, y = 0, cost = 0;
-  for (const ax of anchors) {
-    const by = ax === a.length ? b.length : positionsB[a[ax]];
-    while (x < ax && y < by && a[x] === b[y]) { x++; y++; }
-    let ex = ax, ey = by;
-    while (ex > x && ey > y && a[ex - 1] === b[ey - 1]) { ex--; ey--; }
-    cost += ex - x + ey - y;
-    x = ax + 1;
-    y = by + 1;
-  }
-  return cost;
-}
+function lines(text) { return text.match(/[^\n]*\n|[^\n]+$/g) ?? []; }
 
 function filteredReverse(tokens,otherCounts) {
   const result=[];
@@ -85,23 +40,6 @@ function reverseOracle(a,b,countsA,countsB,cap) {
   throw new Error('Reverse distance did not reach both ends');
 }
 
-function encodeLines(tokens,start,length,ids) {
-  const out=new Int32Array(length);
-  for(let i=0;i<length;i++){
-    const text=tokens[start+i];
-    let id=ids.get(text);
-    if(id===undefined){id=ids.size+1;ids.set(text,id);}
-    out[i]=id;
-  }
-  return out;
-}
-
-function countTokens(tokens,size) {
-  const counts=new Int32Array(size);
-  for(let i=0;i<tokens.length;i++)counts[tokens[i]]++;
-  return counts;
-}
-
 function missingCounts(tokens,otherCounts) {
   const counts=new Int32Array(tokens.length+1);
   for(let i=tokens.length-1;i>=0;i--)counts[i]=counts[i+1]+(otherCounts[tokens[i]]===0?1:0);
@@ -111,12 +49,16 @@ function missingCounts(tokens,otherCounts) {
 function search(a, b, start, n, m) {
   if (!n) return m ? [[2, m]] : [];
   if (!m) return [[1, n]];
-  const ids = new Map();
-  const aa=encodeLines(a,start,n,ids),bb=encodeLines(b,start,m,ids),size=ids.size+1;
-  const countsA=countTokens(aa,size),countsB=countTokens(bb,size),positionsB=new Int32Array(size);
-  for(let y=0;y<m;y++)positionsB[bb[y]]=y;
+  const ids = new Map(),aa=new Int32Array(n),bb=new Int32Array(m);
+  const countsA=new Int32Array(n+1),countsB=new Int32Array(n+1);
+  for(let x=0;x<n;x++){
+    const text=a[start+x];let id=ids.get(text);
+    if(id===undefined){id=ids.size+1;ids.set(text,id);}
+    aa[x]=id;countsA[id]++;
+  }
+  for(let y=0;y<m;y++){const id=ids.get(b[start+y])??0;bb[y]=id;countsB[id]++;}
   const missingA=missingCounts(aa,countsB),missingB=missingCounts(bb,countsA);
-  const cap=searchLimit(aa,bb,countsA,countsB,positionsB)-missingA[0]-missingB[0];
+  const cap=n+m-missingA[0]-missingB[0];
   const oracle=reverseOracle(aa,bb,countsA,countsB,cap);
   if(!oracle.sharedN)return [[1,n],[2,m]];
   const limit=oracle.distance+missingA[0]+missingB[0];
@@ -124,35 +66,37 @@ function search(a, b, start, n, m) {
   // Removing globally absent lines preserves all matchings and subtracts their
   // forced edits. Reverse at-most frontiers therefore test the exact remaining
   // budget. The forward search alone chooses the reference's canonical history.
-  const trace = [new Int32Array([0])];
-  const lows = [0];
+  let trace = new Int32Array(Math.max(16,(limit+1)*4));
+  const offsets = new Int32Array(limit+2), lows = new Int32Array(limit+1);
+  offsets[1]=1;
   let liveLo = 0, liveHi = 0;
   let depth = 0;
   outer: for (let d = 1; d <= limit; d++) {
-    const prev = trace[d - 1];
+    const prevOffset=offsets[d-1],prevLength=offsets[d]-prevOffset;
     const prevLo = lows[d - 1];
     const lo = liveLo - 1, hi = liveHi + 1;
-    const row = new Int32Array((hi - lo) / 2 + 1);
-    lows.push(lo);
-    trace.push(row);
+    if(!Number.isFinite(lo))throw new Error('Empty certified frontier');
+    const rowOffset=offsets[d],end=rowOffset+(hi-lo)/2+1;
+    if(end>trace.length){const grown=new Int32Array(Math.max(end,trace.length*2));grown.set(trace);trace=grown;}
+    lows[d]=lo;offsets[d+1]=end;
     liveLo = Infinity; liveHi = -Infinity;
     for (let j = 0, k = lo; k <= hi; j++, k += 2) {
       const pj = (k - 1 - prevLo) / 2;
-      const left = pj >= 0 && pj < prev.length ? prev[pj] : -1;
-      const right = pj + 1 >= 0 && pj + 1 < prev.length ? prev[pj + 1] : -1;
+      const left = pj >= 0 && pj < prevLength ? trace[prevOffset+pj] : -1;
+      const right = pj + 1 >= 0 && pj + 1 < prevLength ? trace[prevOffset+pj+1] : -1;
       const del = left >= 0 && left < n ? left + 1 : -1;
       const ins = right >= 0 && right - k <= m ? right : -1;
       let x = del >= ins ? del : ins;
-      if (x < 0) { row[j] = -1; continue; }
+      if (x < 0) { trace[rowOffset+j] = -1; continue; }
       let y = x - k;
       const ma = missingA[x], mb = missingB[y];
       const budget=limit-d-ma-mb,rx=n-x-ma,ry=m-y-mb,kReverse=rx-ry;
       if (budget<Math.abs(kReverse)||budget>oracle.distance||oracle.reach(budget,kReverse)<rx) {
-        row[j] = -1;
+        trace[rowOffset+j] = -1;
         continue;
       }
       while (x < n && y < m && aa[x] === bb[y]) { x++; y++; }
-      row[j] = x;
+      trace[rowOffset+j] = x;
       if (k < liveLo) liveLo = k;
       liveHi = k;
       if (x === n && y === m) { depth = d; break outer; }
@@ -162,9 +106,9 @@ function search(a, b, start, n, m) {
   let x = n, y = m;
   const reverse = [];
   for (let d = depth; d > 0; d--) {
-    const k = x - y, prev = trace[d - 1], pj = (k - 1 - lows[d - 1]) / 2;
-    const left = pj >= 0 && pj < prev.length ? prev[pj] : -1;
-    const right = pj + 1 >= 0 && pj + 1 < prev.length ? prev[pj + 1] : -1;
+    const k = x - y, prevOffset=offsets[d-1],prevLength=offsets[d]-prevOffset, pj = (k - 1 - lows[d - 1]) / 2;
+    const left = pj >= 0 && pj < prevLength ? trace[prevOffset+pj] : -1;
+    const right = pj + 1 >= 0 && pj + 1 < prevLength ? trace[prevOffset+pj+1] : -1;
     const del = left >= 0 && left < n ? left + 1 : -1;
     const ins = right >= 0 && right - k <= m ? right : -1;
     const deletion = del >= ins;
